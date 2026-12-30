@@ -24,6 +24,10 @@ class MovieFrame extends JFrame {
 
     private final JButton connect = button("Tải lại", false);
     private final JButton logout = button("Đăng xuất", false);
+    private final JButton chatButton = button("Chat với Server", false);
+    private final ChatPanel chat;
+    private final CardLayout pages = new CardLayout();
+    private final JPanel body = panel(pages);
     private final MovieClient client;
     private final String username;
     private final String endpoint;
@@ -51,13 +55,19 @@ class MovieFrame extends JFrame {
     private boolean closing;
 
     MovieFrame(MovieClient client, String username, String endpoint) {
-        super("CineVault  |  Xem phim • Nhóm 5");
+        super("CineVault  |  Kho phim và chat • Nhóm 5");
         this.client = client;
         this.username = username;
         this.endpoint = endpoint;
+        this.chat = new ChatPanel(client, this::sessionExpired, count -> {
+            chatButton.setText(count == 0 ? "Chat với Server" : "Chat với Server (" + count + ")");
+            chatButton.setForeground(count == 0 ? CYAN : GOLD);
+        });
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowOpened(java.awt.event.WindowEvent event) { chat.start(); }
             @Override public void windowClosing(java.awt.event.WindowEvent event) { signOut(true); }
+            @Override public void windowClosed(java.awt.event.WindowEvent event) { chat.stop(); }
         });
         setMinimumSize(new Dimension(900, 620));
         setSize(1040, 680);
@@ -70,7 +80,9 @@ class MovieFrame extends JFrame {
         JPanel main = panel(new GridLayout(1, 2, 18, 0));
         main.add(moviePanel());
         main.add(mailPanel());
-        root.add(main);
+        body.add(main, "movies");
+        body.add(chat, "chat");
+        root.add(body);
         JPanel footer = panel(new BorderLayout(16, 0));
         footer.add(status);
         progress.setPreferredSize(new Dimension(180, 16));
@@ -79,6 +91,17 @@ class MovieFrame extends JFrame {
         root.add(footer, BorderLayout.SOUTH);
         setContentPane(root);
 
+        chatButton.setName("chat-toggle");
+        chatButton.setForeground(CYAN);
+        chatButton.addActionListener(e -> {
+            boolean open = !chat.isVisible();
+            pages.show(body, open ? "chat" : "movies");
+            connect.setVisible(!open);
+            footer.setVisible(!open);
+            chatButton.setText(open ? "Về kho phim" : "Chat với Server");
+            chatButton.setForeground(CYAN);
+            chat.setOpen(open);
+        });
         connect.addActionListener(e -> connect());
         logout.addActionListener(e -> signOut(false));
         request.addActionListener(e -> requestMovie());
@@ -113,8 +136,11 @@ class MovieFrame extends JFrame {
         top.add(brand);
         JPanel account = panel(new FlowLayout(FlowLayout.RIGHT, 10, 7));
         JLabel owner = label(username.length() <= 24 ? username : username.substring(0, 21) + "…", 15, CYAN, true);
+        Dimension size = owner.getPreferredSize();
+        if (size.width > 155) owner.setPreferredSize(new Dimension(155, size.height));
         owner.setToolTipText(username + "  ·  " + endpoint);
         account.add(owner);
+        account.add(chatButton);
         account.add(connect);
         account.add(logout);
         top.add(account, BorderLayout.EAST);
@@ -178,6 +204,7 @@ class MovieFrame extends JFrame {
     private void signOut(boolean exit) {
         if (closing) return;
         closing = true;
+        chat.stop();
         setVisible(false);
         mail.clear();
         movies.clear();
@@ -297,11 +324,7 @@ class MovieFrame extends JFrame {
                     if (closing) return;
                     finishTask();
                     if (e instanceof MovieClient.LoginRequired) {
-                        closing = true;
-                        mail.clear();
-                        movies.clear();
-                        dispose();
-                        new frmDangNhap(endpoint, username, e.getMessage()).setVisible(true);
+                        sessionExpired();
                         return;
                     }
                     if (movies.isEmpty()) {
@@ -321,6 +344,16 @@ class MovieFrame extends JFrame {
         }, "CineVault-Client");
         task.setDaemon(true);
         task.start();
+    }
+
+    private void sessionExpired() {
+        if (closing) return;
+        closing = true;
+        chat.stop();
+        mail.clear();
+        movies.clear();
+        dispose();
+        new frmDangNhap(endpoint, username, new MovieClient.LoginRequired().getMessage()).setVisible(true);
     }
 
     private void finishTask() {

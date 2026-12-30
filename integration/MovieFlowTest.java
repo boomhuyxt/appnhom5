@@ -1,6 +1,7 @@
 package com.cinevault.cau4;
 
 import com.cinevault.cau1.VideoCipherService;
+import com.cinevault.cau2.DBAccess.Account;
 import com.cinevault.cau6.RmiCopyrightServer;
 import com.cinevault.net.MovieClient;
 import com.sun.net.httpserver.HttpServer;
@@ -46,7 +47,8 @@ public class MovieFlowTest {
         Path log = dir.resolve("server_log.txt");
         Files.copy(Path.of("../webnhoms5/shared_data/sample_cinevault.vault"), vault);
         TcpKeyLogServer server = new TcpKeyLogServer("127.0.0.1", 0, log,
-                (user, password) -> user.equals(USER) && java.util.Arrays.equals(password, PASS.toCharArray()));
+                (user, password) -> user.equals(USER) && java.util.Arrays.equals(password, PASS.toCharArray())
+                        ? new Account(1, user) : null);
         server.start();
         try {
             MovieClient client = new MovieClient("127.0.0.1", server.getPort());

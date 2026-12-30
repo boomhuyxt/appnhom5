@@ -36,6 +36,10 @@ public final class MovieClient {
         public LoginRequired() { super("Phiên đã hết hạn. Hãy đăng nhập lại."); }
     }
 
+    public static final class ChatUnavailable extends IOException {
+        public ChatUnavailable() { super("Máy chủ chưa hỗ trợ chat. Hãy cập nhật Server."); }
+    }
+
     public record Movie(String name, long bytes) {
         public String title() {
             return name.substring(0, name.length() - ".vault".length());
@@ -43,6 +47,7 @@ public final class MovieClient {
     }
 
     public record Letter(Movie movie, String id, String key) {}
+    public record ChatMessage(long id, long sentAt, boolean fromServer, String text) {}
 
     public MovieClient(String host, int port) {
         this.host = host;
@@ -72,7 +77,7 @@ public final class MovieClient {
     /** Base64 phân cách dữ liệu UTF-8 với dấu | của giao thức. Chỉ dùng TCP trực tiếp trong mạng tin cậy. */
     public void login(String username, char[] password) throws IOException {
         String name = username.strip();
-        if (name.isEmpty() || name.length() > 64 || password.length == 0 || password.length > 128) {
+        if (name.isEmpty() || name.length() > 150 || password.length == 0 || password.length > 128) {
             throw new IOException("Hãy nhập tên đăng nhập và mật khẩu.");
         }
         var encoder = Base64.getEncoder();
@@ -104,8 +109,48 @@ public final class MovieClient {
     }
 
     private String command(String action) throws LoginRequired {
-        if (session == null) throw new LoginRequired();
-        return "MOVIE|" + action + "|" + session;
+        String token = session;
+        if (token == null) throw new LoginRequired();
+        return "MOVIE|" + action + "|" + token;
+    }
+
+    /** Câu 4. Chỉ nhận tin mới của chính tài khoản đã đăng nhập. */
+    public List<ChatMessage> chatSince(long after) throws IOException {
+        List<ChatMessage> messages = new ArrayList<>();
+        try (Connection c = new Connection(command("CHAT") + "|" + after)) {
+            if (!"ACK|CHAT".equals(c.readLine())) throw new ChatUnavailable();
+            String line;
+            while (!"END".equals(line = c.readLine())) {
+                String[] parts = line.split("\\|", -1);
+                if (parts.length != 5 || !"MSG".equals(parts[0]) || messages.size() >= 100
+                        || !("SERVER".equals(parts[3]) || "CLIENT".equals(parts[3]))) {
+                    throw new IOException("Phản hồi chat không hợp lệ.");
+                }
+                long id = Long.parseLong(parts[1]);
+                String body = new String(Base64.getDecoder().decode(parts[4]), UTF_8);
+                if (id <= after || body.isBlank() || body.length() > 500) {
+                    throw new IOException("Tin nhắn không hợp lệ.");
+                }
+                messages.add(new ChatMessage(id, Long.parseLong(parts[2]), "SERVER".equals(parts[3]), body));
+                after = id;
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Không đọc được tin nhắn.", e);
+        }
+        return messages;
+    }
+
+    public void sendMessage(String text) throws IOException {
+        String body = text.strip();
+        if (body.isBlank() || body.length() > 500 || body.chars().anyMatch(Character::isISOControl)) {
+            throw new IOException("Nhập tin nhắn một dòng, từ 1 đến 500 ký tự.");
+        }
+        String encoded = Base64.getEncoder().encodeToString(body.getBytes(UTF_8));
+        try (Connection c = new Connection(command("SEND") + "|" + encoded)) {
+            if (!c.readLine().matches("ACK\\|SENT\\|[1-9][0-9]*")) {
+                throw new IOException("Server chưa xác nhận tin nhắn.");
+            }
+        }
     }
 
     public List<Movie> movies() throws IOException {
@@ -180,12 +225,14 @@ public final class MovieClient {
     }
 
     private final class Connection implements AutoCloseable {
+        private final boolean chat;
         private Socket socket;
         private HttpURLConnection http;
         private PrintWriter out;
         final BufferedInputStream in;
 
         Connection(String command) throws IOException {
+            chat = command.startsWith("MOVIE|CHAT|") || command.startsWith("MOVIE|SEND|");
             if (web != null) {
                 http = (HttpURLConnection) web.toURL().openConnection();
                 try {
@@ -199,7 +246,7 @@ public final class MovieClient {
             socket = new Socket();
             try {
                 socket.connect(new InetSocketAddress(host, port), 3000);
-                socket.setSoTimeout(45000);
+                socket.setSoTimeout(chat ? 8000 : 45000);
                 in = new BufferedInputStream(socket.getInputStream());
                 out = new PrintWriter(socket.getOutputStream(), true, UTF_8);
                 out.println(command);
@@ -212,7 +259,7 @@ public final class MovieClient {
         // Bài 05. Máy ở ngoài LAN dùng URLConnection, web chuyển lệnh đến Socket TCP nội bộ.
         private BufferedInputStream openWeb(String command) throws IOException {
             http.setConnectTimeout(8000);
-            http.setReadTimeout(45000);
+            http.setReadTimeout(chat ? 8000 : 45000);
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setDoOutput(true);
@@ -255,6 +302,8 @@ public final class MovieClient {
                 throw new LoginRequired();
             }
             if ("NACK|LOGIN_FAILED".equals(line)) throw new IOException("Tên đăng nhập hoặc mật khẩu chưa đúng.");
+            // Bản Server cũ chỉ hiểu lệnh xem phim.
+            if (chat && "NACK|Lệnh xem phim không hợp lệ.".equals(line)) throw new ChatUnavailable();
             if (line.startsWith("NACK|")) throw new IOException(line.substring(5));
             return line;
         }

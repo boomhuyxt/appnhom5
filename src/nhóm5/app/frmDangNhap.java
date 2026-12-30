@@ -181,7 +181,7 @@ public class frmDangNhap extends JFrame {
         gridBagConstraints.insets = new java.awt.Insets(19, 38, 0, 38);
         getContentPane().add(heading, gridBagConstraints);
 
-        intro.setText("Dùng tài khoản được cấp để mở kho phim.");
+        intro.setText("Đăng nhập để xem phim và chat với Server.");
         gridBagConstraints = new java.awt.GridBagConstraints();
         gridBagConstraints.gridx = 0;
         gridBagConstraints.gridy = 2;

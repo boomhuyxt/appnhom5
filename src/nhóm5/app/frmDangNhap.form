@@ -35,7 +35,7 @@
       </Constraints>
     </Component>
     <Component class="javax.swing.JLabel" name="intro">
-      <Properties><Property name="text" type="java.lang.String" value="Dùng tài khoản được cấp để mở kho phim."/></Properties>
+      <Properties><Property name="text" type="java.lang.String" value="Đăng nhập để xem phim và chat với Server."/></Properties>
       <Constraints>
         <Constraint layoutClass="org.netbeans.modules.form.compat2.layouts.DesignGridBagLayout" value="org.netbeans.modules.form.compat2.layouts.DesignGridBagLayout$GridBagConstraintsDescription">
           <GridBagConstraints gridX="0" gridY="2" gridWidth="1" gridHeight="1" fill="2" ipadX="0" ipadY="0" insetsTop="4" insetsLeft="38" insetsBottom="0" insetsRight="38" anchor="17" weightX="1.0" weightY="0.0"/>
