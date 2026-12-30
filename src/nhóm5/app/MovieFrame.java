@@ -15,8 +15,6 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import static nhóm5.app.View.*;
 
 /** Máy khách CineVault. Hộp thư chỉ thuộc cửa sổ và máy chủ đang kết nối. */
@@ -24,10 +22,11 @@ class MovieFrame extends JFrame {
     private static final long serialVersionUID = 1L;
     private record Mail(Letter letter, String time) {}
 
-    private final JTextField host = field("https://www.manage365.click/", 18);
-    private final JTextField port = field("9999", 4);
-    private final JLabel portLabel = label("Cổng TCP", 14, MUTED, false);
-    private final JButton connect = button("Kết nối", false);
+    private final JButton connect = button("Tải lại", false);
+    private final JButton logout = button("Đăng xuất", false);
+    private final MovieClient client;
+    private final String username;
+    private final String endpoint;
     private final JLabel state = label("Chưa kết nối", 14, MUTED, true);
     private final JLabel status = label(" ", 14, MUTED, false);
     private final JProgressBar progress = new JProgressBar();
@@ -48,13 +47,18 @@ class MovieFrame extends JFrame {
     private final CardLayout listLayout = new CardLayout();
     private final JPanel listBody = panel(listLayout);
     private final JLabel emptyList = label("Kết nối máy chủ để lấy danh sách phim.", 15, MUTED, false);
-    private transient MovieClient client;
-    private String endpoint = "";
     private boolean busy;
+    private boolean closing;
 
-    MovieFrame() {
+    MovieFrame(MovieClient client, String username, String endpoint) {
         super("CineVault  |  Xem phim • Nhóm 5");
-        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        this.client = client;
+        this.username = username;
+        this.endpoint = endpoint;
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent event) { signOut(true); }
+        });
         setMinimumSize(new Dimension(900, 620));
         setSize(1040, 680);
         setLocationRelativeTo(null);
@@ -76,15 +80,7 @@ class MovieFrame extends JFrame {
         setContentPane(root);
 
         connect.addActionListener(e -> connect());
-        DocumentListener addressChanged = new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { updateAddress(); }
-            @Override public void removeUpdate(DocumentEvent e) { updateAddress(); }
-            @Override public void changedUpdate(DocumentEvent e) { updateAddress(); }
-        };
-        host.getDocument().addDocumentListener(addressChanged);
-        port.getDocument().addDocumentListener(addressChanged);
-        host.addActionListener(e -> connect());
-        port.addActionListener(e -> connect());
+        logout.addActionListener(e -> signOut(false));
         request.addActionListener(e -> requestMovie());
         watch.addActionListener(e -> watchMovie());
         entered.addActionListener(e -> watch.doClick());
@@ -93,7 +89,7 @@ class MovieFrame extends JFrame {
             key.copy();
             entered.requestFocusInWindow();
             entered.selectAll();
-            message("Đã sao chép key. Dán bằng Ctrl + V rồi nhấn Enter để xem phim.", CYAN);
+            message("Đã sao chép mã. Dán bằng Ctrl + V rồi nhấn Enter để xem phim.", CYAN);
         });
         catalog.addListSelectionListener(e -> refreshButtons());
         inbox.addListSelectionListener(e -> {
@@ -108,29 +104,20 @@ class MovieFrame extends JFrame {
 
     private JPanel header() {
         JPanel top = panel(new BorderLayout(12, 0));
-        JLabel logo = label(" CV ", 20, BG, true);
-        logo.setBackground(GOLD);
-        logo.setOpaque(true);
-        logo.setHorizontalAlignment(SwingConstants.CENTER);
-        logo.setPreferredSize(new Dimension(54, 54));
+        JLabel logo = new JLabel(new FilmIcon());
+        logo.setPreferredSize(new Dimension(42, 54));
         top.add(logo, BorderLayout.WEST);
         JPanel brand = panel(new GridLayout(2, 1));
         brand.add(label("CineVault", 23, TEXT, true));
         brand.add(state);
         top.add(brand);
-        JPanel address = panel(new FlowLayout(FlowLayout.RIGHT, 8, 7));
-        JLabel hostLabel = label("Máy chủ", 14, MUTED, false);
-        host.setToolTipText("Nhập liên kết HTTPS hoặc IP máy chạy server TCP, ví dụ 127.0.0.1");
-        portLabel.setVisible(false);
-        port.setVisible(false);
-        hostLabel.setLabelFor(host);
-        portLabel.setLabelFor(port);
-        address.add(hostLabel);
-        address.add(host);
-        address.add(portLabel);
-        address.add(port);
-        address.add(connect);
-        top.add(address, BorderLayout.EAST);
+        JPanel account = panel(new FlowLayout(FlowLayout.RIGHT, 10, 7));
+        JLabel owner = label(username.length() <= 24 ? username : username.substring(0, 21) + "…", 15, CYAN, true);
+        owner.setToolTipText(username + "  ·  " + endpoint);
+        account.add(owner);
+        account.add(connect);
+        account.add(logout);
+        top.add(account, BorderLayout.EAST);
         return top;
     }
 
@@ -154,7 +141,7 @@ class MovieFrame extends JFrame {
         envelope.setFont(new Font("Segoe UI Symbol", Font.PLAIN, 36));
         empty.add(envelope);
         empty.add(label("Chưa có thư", 18, TEXT, true));
-        empty.add(label("Gửi yêu cầu từ kho phim để nhận key.", 14, MUTED, false));
+        empty.add(label("Gửi yêu cầu từ kho phim để nhận mã.", 14, MUTED, false));
         for (Component c : empty.getComponents()) ((JLabel) c).setHorizontalAlignment(SwingConstants.CENTER);
         JPanel centered = panel(new GridBagLayout());
         centered.add(empty);
@@ -170,8 +157,8 @@ class MovieFrame extends JFrame {
         key.setFont(new Font("Consolas", Font.BOLD, 21));
         key.setForeground(GOLD);
         entered.setHorizontalAlignment(JTextField.CENTER);
-        form.add(keyRow("Key trong thư", key, copy));
-        form.add(keyRow("Nhập key", entered, watch));
+        form.add(keyRow("Mã trong thư", key, copy));
+        form.add(keyRow("Nhập mã", entered, watch));
         card.add(form, BorderLayout.SOUTH);
         return card;
     }
@@ -188,59 +175,41 @@ class MovieFrame extends JFrame {
         return line;
     }
 
-    private void updateAddress() {
-        boolean tcp = !host.getText().trim().contains("://");
-        portLabel.setVisible(tcp);
-        port.setVisible(tcp);
-        if (client == null) return;
-        client = null;
-        connect.setText("Kết nối");
-        state.setText("●  Chưa kết nối");
-        state.setForeground(MUTED);
-        message("Bấm Kết nối để tải kho phim của máy chủ đã nhập.", CYAN);
-        refreshButtons();
+    private void signOut(boolean exit) {
+        if (closing) return;
+        closing = true;
+        setVisible(false);
+        mail.clear();
+        movies.clear();
+        entered.setText("");
+        key.setText("");
+        Thread task = new Thread(() -> {
+            String note = "";
+            try {
+                client.logout();
+            } catch (IOException e) {
+                note = "Đã thoát trên máy này. Máy chủ chưa xác nhận.";
+            }
+            String feedback = note;
+            SwingUtilities.invokeLater(() -> {
+                dispose();
+                if (!exit) new frmDangNhap(endpoint, username, feedback).setVisible(true);
+            });
+        }, "CineVault-DangXuat");
+        task.start();
     }
 
     void connect() {
-        if (busy) return;
-        String address = host.getText().trim();
-        MovieClient next;
-        String target;
-        try {
-            if (address.contains("://")) {
-                next = MovieClient.online(address);
-                target = address.replaceFirst("/+$", "");
-            } else {
-                int number = Integer.parseInt(port.getText().trim());
-                if (address.isEmpty() || number < 1 || number > 65535) throw new NumberFormatException();
-                next = new MovieClient(address, number);
-                target = address + ":" + number;
-            }
-        } catch (NumberFormatException e) {
-            message("Nhập địa chỉ máy chủ và cổng TCP từ 1 đến 65535.", RED);
-            return;
-        } catch (IllegalArgumentException e) {
-            message("Nhập liên kết HTTPS của web hoặc địa chỉ IP của server TCP.", RED);
-            return;
-        }
-        client = null;
+        if (busy || closing) return;
         movies.clear();
         filmCount.setText("0 phim");
         emptyList.setText("Đang tải danh sách phim…");
         listLayout.show(listBody, "empty");
         state.setForeground(MUTED);
         state.setText("Đang kết nối…");
-        runTask("Đang kết nối " + target + "…", next::movies, result -> {
-            if (!target.equals(endpoint)) {
-                mail.clear();
-                mailCount.setText("0 thư");
-                mailLayout.show(mailBody, "empty");
-            }
-            endpoint = target;
-            client = next;
-            connect.setText("Tải lại");
+        runTask("Đang tải kho phim…", client::movies, result -> {
             state.setForeground(GREEN);
-            String protocol = target.contains("://") ? target.substring(0, target.indexOf(':')).toUpperCase(Locale.ROOT) : "TCP";
+            String protocol = endpoint.contains("://") ? endpoint.substring(0, endpoint.indexOf(':')).toUpperCase(Locale.ROOT) : "TCP";
             state.setText("●  Đã kết nối  ·  " + protocol);
             movies.addAll(result);
             filmCount.setText(movies.size() + " phim");
@@ -250,7 +219,7 @@ class MovieFrame extends JFrame {
             } else {
                 listLayout.show(listBody, "list");
                 catalog.setSelectedIndex(0);
-                message("Chọn phim và gửi yêu cầu. Máy chủ sẽ gửi key vào hộp thư.", MUTED);
+                message("Chọn phim và gửi yêu cầu. Máy chủ sẽ gửi mã vào hộp thư.", MUTED);
             }
         });
     }
@@ -264,7 +233,7 @@ class MovieFrame extends JFrame {
             mailLayout.show(mailBody, "list");
             inbox.setSelectedIndex(0);
             inbox.ensureIndexIsVisible(0);
-            message("Đã nhận thư. Nhập key 6 số của thư đang chọn rồi bấm Xem phim.", GREEN);
+            message("Đã nhận thư. Nhập mã 6 số của thư đang chọn rồi bấm Xem phim.", GREEN);
             entered.requestFocusInWindow();
         });
     }
@@ -274,14 +243,14 @@ class MovieFrame extends JFrame {
         String input = entered.getText().trim();
         progress.setValue(0);
         progress.setVisible(true);
-        runTask("Đang kiểm tra key và nhận phim…", () -> {
+        runTask("Đang kiểm tra mã và nhận phim…", () -> {
             Path video = client.watch(selected, input, Path.of("phim_tam"),
                     p -> SwingUtilities.invokeLater(() -> progress.setValue(p)));
             video.toFile().deleteOnExit();
             try {
                 Desktop.getDesktop().open(video.toFile());
             } catch (IOException | UnsupportedOperationException e) {
-                throw new IOException("Hãy mở phim bằng trình phát MP4 tại " + video.toAbsolutePath(), e);
+                throw new IOException("Hãy mở phim bằng trình phát video tại " + video.toAbsolutePath(), e);
             }
             return selected.movie();
         }, movie -> {
@@ -291,10 +260,9 @@ class MovieFrame extends JFrame {
     }
 
     private void refreshButtons() {
-        boolean ready = !busy && client != null;
+        boolean ready = !busy && !closing;
         boolean hasMail = ready && inbox.getSelectedValue() != null;
-        host.setEnabled(!busy);
-        port.setEnabled(!busy);
+        logout.setEnabled(!busy);
         connect.setEnabled(!busy);
         catalog.setEnabled(ready);
         request.setEnabled(ready && catalog.getSelectedValue() != null);
@@ -319,18 +287,27 @@ class MovieFrame extends JFrame {
             try {
                 T result = action.call();
                 SwingUtilities.invokeLater(() -> {
+                    if (closing) return;
                     finishTask();
                     done.accept(result);
                     refreshButtons();
                 });
             } catch (Exception e) {
                 SwingUtilities.invokeLater(() -> {
+                    if (closing) return;
                     finishTask();
-                    if (client == null) {
-                        connect.setText("Kết nối");
-                        state.setText("●  Chưa kết nối");
+                    if (e instanceof MovieClient.LoginRequired) {
+                        closing = true;
+                        mail.clear();
+                        movies.clear();
+                        dispose();
+                        new frmDangNhap(endpoint, username, e.getMessage()).setVisible(true);
+                        return;
+                    }
+                    if (movies.isEmpty()) {
+                        state.setText("●  Mất kết nối");
                         state.setForeground(RED);
-                        emptyList.setText("Kiểm tra máy chủ rồi bấm Kết nối.");
+                        emptyList.setText("Kiểm tra máy chủ rồi bấm Tải lại.");
                     }
                     if (e instanceof SocketException || e instanceof SocketTimeoutException) {
                         message("Mất kết nối với máy chủ. Hãy kiểm tra mạng và tải lại kho phim.", RED);

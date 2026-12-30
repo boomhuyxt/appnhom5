@@ -1,8 +1,8 @@
-import com.cinevault.core.VideoCipherService;
-import com.cinevault.net.TcpKeyLogClient;
-import com.cinevault.net.TcpKeyLogServer;
+package com.cinevault.cau4;
+
+import com.cinevault.cau1.VideoCipherService;
+import com.cinevault.cau6.RmiCopyrightServer;
 import com.cinevault.net.MovieClient;
-import com.cinevault.net.MovieTcpBridge;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -19,6 +19,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Dùng server thật của web trên cổng trống, không sửa kho phim và log của nhóm. */
 public class MovieFlowTest {
     private static final Path SAMPLE = Path.of("../webnhoms5/shared_data/sample_cinevault.mp4");
+    private static final String USER = "client01";
+    private static final String PASS = "00|mật" + java.util.UUID.randomUUID();
     public static void main(String[] args) {
         try {
             run();
@@ -30,20 +32,37 @@ public class MovieFlowTest {
     }
 
     static void run() throws Exception {
+        // Không tranh cổng 1099 với container của nhóm đang chạy trên cùng máy.
+        int rmiPort;
+        try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            rmiPort = probe.getLocalPort();
+        }
+        System.setProperty("cinevault.rmi.host", "127.0.0.1");
+        System.setProperty("cinevault.rmi.port", Integer.toString(rmiPort));
+        RmiCopyrightServer.startEmbedded(rmiPort, "RMI-test");
         Path dir = Files.createTempDirectory(Path.of("build"), "test-phim-");
         Path vault = dir.resolve("Buổi tối.vault");
         Path custom = dir.resolve("Phim thứ hai.vault");
         Path log = dir.resolve("server_log.txt");
         Files.copy(Path.of("../webnhoms5/shared_data/sample_cinevault.vault"), vault);
-        TcpKeyLogServer server = new TcpKeyLogServer("127.0.0.1", 0, log);
+        TcpKeyLogServer server = new TcpKeyLogServer("127.0.0.1", 0, log,
+                (user, password) -> user.equals(USER) && java.util.Arrays.equals(password, PASS.toCharArray()));
         server.start();
         try {
             MovieClient client = new MovieClient("127.0.0.1", server.getPort());
+            expectError(client::movies, "đăng nhập lại");
+            expectError(() -> client.login(USER, "bad".toCharArray()), "chưa đúng");
+            client.login(USER, PASS.toCharArray());
             expectError(() -> client.request(new MovieClient.Movie("../ngoai.vault", 1)), "không có trong kho");
             expectError(() -> client.request(new MovieClient.Movie("server_log.txt", 1)), "không có trong kho");
             var movie = new MovieClient.Movie("Buổi tối.vault", 725645);
             check(client.movies().equals(List.of(movie)), "Chỉ liệt kê .vault, đúng tên và số byte");
             var letter = client.request(movie);
+            var other = new MovieClient("127.0.0.1", server.getPort());
+            other.login(USER, PASS.toCharArray());
+            expectError(() -> other.watch(letter, letter.key(), dir, p -> {}), "Key không đúng");
+            other.logout();
+            expectError(other::movies, "đăng nhập lại");
             check(letter.movie().equals(movie) && letter.key().matches("[0-9]{6}"), "Thư có key của phim đã chọn");
             var another = client.request(movie);
             check(!another.key().equals(letter.key()), "Mỗi lần yêu cầu có key riêng");
@@ -73,6 +92,9 @@ public class MovieFlowTest {
             expectError(() -> client.watch(secondMail, secondMail.key(), dir, p -> {}), "bị xóa");
             brokenTransfer(dir, letter, true);
             brokenTransfer(dir, letter, false);
+            client.logout();
+            expectError(client::movies, "đăng nhập lại");
+            check(!Files.readString(log).contains(PASS), "Không ghi mật khẩu người dùng vào server_log.txt");
         } finally {
             server.stop();
             Files.deleteIfExists(log);
@@ -82,7 +104,7 @@ public class MovieFlowTest {
         }
     }
 
-    // Bài 05. Bộ HTTP của JDK dùng cùng hàm chuyển tiếp với servlet trên web.
+    // Bài 05. Bộ HTTP của JDK dùng cùng hàm chuyển tiếp với MainWebServer.
     static void testWeb(int tcpPort, MovieClient.Movie movie, Path dir) throws Exception {
         HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         http.createContext("/movie-tcp", exchange -> {
@@ -96,10 +118,12 @@ public class MovieFlowTest {
         http.start();
         try {
             var web = MovieClient.online("http://127.0.0.1:" + http.getAddress().getPort() + "/");
+            web.login(USER, PASS.toCharArray());
             check(web.movies().contains(movie), "URL của web trả đúng kho phim TCP");
             var mail = web.request(movie);
             expectError(() -> web.watch(mail, "000000", dir, p -> {}), "Key không đúng");
             verifyPlayback(web, mail, dir);
+            web.logout();
         } finally {
             http.stop(0);
         }
@@ -113,14 +137,27 @@ public class MovieFlowTest {
             String[] reply = new String[1];
             Thread sender = new Thread(() -> {
                 try (Socket s = socket.accept()) {
+                    new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8)).readLine();
+                    s.getOutputStream().write(("ACK|LOGIN|" + "a".repeat(43) + "\n").getBytes(UTF_8));
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
+                try (Socket s = socket.accept()) {
                     s.setSoTimeout(5000);
                     var in = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
                     in.readLine();
                     var out = s.getOutputStream();
+                    var compressed = new java.io.ByteArrayOutputStream();
+                    try (var gzip = new java.util.zip.GZIPOutputStream(compressed)) {
+                        gzip.write(bytes, 0, truncate ? 101 : bytes.length);
+                    }
+                    var crc = new java.util.zip.CRC32();
+                    crc.update(compressed.toByteArray());
                     String head = "ACK|VAULT|" + letter.movie().name() + "|" + bytes.length
-                            + "|00000000|" + VideoCipherService.DEFAULT_SECRET_KEY + "\n";
+                            + "|00000000|" + VideoCipherService.DEFAULT_SECRET_KEY
+                            + "|GZIP|" + compressed.size() + "|" + VaultProtocol.formatCrc32(crc.getValue()) + "\n";
                     out.write(head.getBytes(UTF_8));
-                    out.write(bytes, 0, truncate ? 101 : bytes.length);
+                    compressed.writeTo(out);
                     s.shutdownOutput();
                     reply[0] = in.readLine();
                 } catch (IOException e) {
@@ -129,6 +166,7 @@ public class MovieFlowTest {
             });
             sender.start();
             var client = new MovieClient("127.0.0.1", socket.getLocalPort());
+            client.login(USER, PASS.toCharArray());
             expectError(() -> client.watch(letter, letter.key(), dir, p -> {}),
                     truncate ? "chưa đủ byte" : "Dữ liệu phim bị lỗi");
             sender.join();

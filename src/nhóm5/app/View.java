@@ -28,6 +28,11 @@ final class View {
 
     static JTextField field(String text, int columns) {
         JTextField f = new JTextField(text, columns);
+        styleField(f);
+        return f;
+    }
+
+    static void styleField(JTextField f) {
         f.setFont(new Font("Segoe UI", Font.PLAIN, 15));
         f.setCaretColor(TEXT);
         f.setForeground(TEXT);
@@ -37,7 +42,6 @@ final class View {
         f.setSelectedTextColor(TEXT);
         f.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(LINE),
                 new EmptyBorder(7, 11, 7, 11)));
-        return f;
     }
 
     static JButton button(String text, boolean primary) {
@@ -114,5 +118,24 @@ final class View {
         row.add(content);
         row.setToolTipText(name);
         return row;
+    }
+
+    static final class FilmIcon implements Icon {
+        public int getIconHeight() { return 36; }
+        public int getIconWidth() { return 36; }
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D pen = (Graphics2D) g.create();
+            pen.translate(x, y);
+            pen.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            pen.setColor(GOLD);
+            pen.fillRoundRect(0, 0, 36, 36, 10, 10);
+            pen.setColor(BG);
+            pen.fillPolygon(new int[]{13, 13, 25}, new int[]{10, 26, 18}, 3);
+            for (int i = 6; i < 32; i += 7) {
+                pen.fillRect(i, 4, 3, 3);
+                pen.fillRect(i, 29, 3, 3);
+            }
+            pen.dispose();
+        }
     }
 }

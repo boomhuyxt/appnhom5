@@ -11,12 +11,17 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.function.IntConsumer;
 import java.util.zip.CRC32;
+import java.util.zip.GZIPInputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Bài 5 và 6. Dùng URLConnection qua HTTPS hoặc Socket TCP trực tiếp trong LAN. */
@@ -25,6 +30,11 @@ public final class MovieClient {
     private final String host;
     private final int port;
     private final URI web;
+    private volatile String session;
+
+    public static final class LoginRequired extends IOException {
+        public LoginRequired() { super("Phiên đã hết hạn. Hãy đăng nhập lại."); }
+    }
 
     public record Movie(String name, long bytes) {
         public String title() {
@@ -59,9 +69,48 @@ public final class MovieClient {
         return new MovieClient(uri);
     }
 
+    /** Base64 phân cách dữ liệu UTF-8 với dấu | của giao thức. Chỉ dùng TCP trực tiếp trong mạng tin cậy. */
+    public void login(String username, char[] password) throws IOException {
+        String name = username.strip();
+        if (name.isEmpty() || name.length() > 64 || password.length == 0 || password.length > 128) {
+            throw new IOException("Hãy nhập tên đăng nhập và mật khẩu.");
+        }
+        var encoder = Base64.getEncoder();
+        ByteBuffer encoded = UTF_8.encode(CharBuffer.wrap(password));
+        byte[] bytes = new byte[encoded.remaining()];
+        encoded.get(bytes);
+        if (encoded.hasArray()) Arrays.fill(encoded.array(), (byte) 0);
+        session = null;
+        try (Connection c = new Connection("MOVIE|LOGIN|" + encoder.encodeToString(name.getBytes(UTF_8))
+                + "|" + encoder.encodeToString(bytes))) {
+            String[] fields = c.readLine().split("\\|", -1);
+            if (fields.length != 3 || !"ACK".equals(fields[0]) || !"LOGIN".equals(fields[1])
+                    || !fields[2].matches("[A-Za-z0-9_-]{43}")) {
+                throw new IOException("Máy chủ không hỗ trợ đăng nhập CineVault.");
+            }
+            session = fields[2];
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
+        }
+    }
+
+    public void logout() throws IOException {
+        String old = session;
+        session = null;
+        if (old == null) return;
+        try (Connection c = new Connection("MOVIE|LOGOUT|" + old)) {
+            if (!"ACK|LOGOUT".equals(c.readLine())) throw new IOException("Chưa xác nhận đăng xuất.");
+        }
+    }
+
+    private String command(String action) throws LoginRequired {
+        if (session == null) throw new LoginRequired();
+        return "MOVIE|" + action + "|" + session;
+    }
+
     public List<Movie> movies() throws IOException {
         List<Movie> result = new ArrayList<>();
-        try (Connection c = new Connection("MOVIE|LIST")) {
+        try (Connection c = new Connection(command("LIST"))) {
             if (!"ACK|LIST".equals(c.readLine())) {
                 throw new IOException("Server chưa hỗ trợ xem phim. Kiểm tra cổng TCP và bản web đang chạy.");
             }
@@ -84,7 +133,7 @@ public final class MovieClient {
     }
 
     public Letter request(Movie movie) throws IOException {
-        try (Connection c = new Connection("MOVIE|REQUEST|" + movie.name())) {
+        try (Connection c = new Connection(command("REQUEST") + "|" + movie.name())) {
             String[] fields = c.readLine().split("\\|", -1);
             if (fields.length != 5 || !"ACK".equals(fields[0]) || !"KEY".equals(fields[1])
                     || !movie.name().equals(fields[2]) || fields[3].isBlank() || !fields[4].matches("[0-9]{6}")) {
@@ -98,12 +147,13 @@ public final class MovieClient {
     public Path watch(Letter letter, String enteredKey, Path directory, IntConsumer progress) throws IOException {
         if (!enteredKey.matches("[0-9]{6}")) throw new IOException("Hãy nhập đủ 6 chữ số trong thư.");
         Movie movie = letter.movie();
-        String command = "MOVIE|WATCH|" + movie.name() + "|" + letter.id() + "|" + enteredKey;
+        String command = command("WATCH") + "|" + movie.name() + "|" + letter.id() + "|" + enteredKey;
         try (Connection c = new Connection(command)) {
             String[] fields = c.readLine().split("\\|", -1);
-            if (fields.length != 6 || !"ACK".equals(fields[0]) || !"VAULT".equals(fields[1])
+            if (fields.length != 9 || !"ACK".equals(fields[0]) || !"VAULT".equals(fields[1])
                     || !movie.name().equals(fields[2]) || !Long.toString(movie.bytes()).equals(fields[3])
-                    || !fields[4].matches("[a-f0-9]{8}") || fields[5].isEmpty()) {
+                    || !fields[4].matches("[a-f0-9]{8}") || fields[5].isEmpty() || !"GZIP".equals(fields[6])
+                    || movie.bytes() < 12 || movie.bytes() > MAX_BYTES) {
                 throw new IOException("Gói phim đã thay đổi. Hãy tải lại danh sách.");
             }
             Files.createDirectories(directory);
@@ -113,11 +163,11 @@ public final class MovieClient {
             Path temp = Files.createTempFile(directory, prefix, ".part");
             temp.toFile().deleteOnExit();
             try {
-                c.receive(temp, movie.bytes(), fields[4], fields[5].getBytes(UTF_8), progress);
-                Path mp4 = temp.resolveSibling(temp.getFileName().toString().replace(".part", ".mp4"));
-                Files.move(temp, mp4);
+                String extension = c.receive(temp, movie.bytes(), fields[4], fields[5].getBytes(UTF_8), progress);
+                Path video = temp.resolveSibling(temp.getFileName().toString().replace(".part", extension));
+                Files.move(temp, video);
                 c.ack("ACK|" + movie.bytes() + "|" + fields[4]);
-                return mp4;
+                return video;
             } catch (IOException e) {
                 c.ack("NACK");
                 throw e;
@@ -149,7 +199,7 @@ public final class MovieClient {
             socket = new Socket();
             try {
                 socket.connect(new InetSocketAddress(host, port), 3000);
-                socket.setSoTimeout(15000);
+                socket.setSoTimeout(45000);
                 in = new BufferedInputStream(socket.getInputStream());
                 out = new PrintWriter(socket.getOutputStream(), true, UTF_8);
                 out.println(command);
@@ -176,7 +226,7 @@ public final class MovieClient {
             }
             int status = http.getResponseCode();
             if (status == 404 || status == 405) {
-                throw new IOException("Web chưa có /movie-tcp. Cập nhật web một lần rồi bấm Kết nối.");
+                throw new IOException("Không tìm thấy /movie-tcp. Hãy kiểm tra địa chỉ web.");
             }
             if (status != 200) throw new IOException("Web trả lỗi HTTP " + status + ". Kiểm tra máy chủ " + host + ".");
             if (http.getContentType() == null || http.getContentType().startsWith("text/html")) {
@@ -185,7 +235,7 @@ public final class MovieClient {
             return new BufferedInputStream(http.getInputStream());
         }
 
-        // Với HTTPS, servlet gửi ACK cho M4. App vẫn kiểm tra lại CRC32 trước khi mở MP4.
+        // Qua web, máy chủ HTTP xác nhận gói nén. App vẫn kiểm tra lại CRC32 sau giải nén.
         void ack(String reply) {
             if (out != null) out.println(reply);
         }
@@ -200,28 +250,40 @@ public final class MovieClient {
                 if (b != '\r') bytes.write(b);
             }
             String line = bytes.toString(UTF_8);
+            if ("NACK|LOGIN_REQUIRED".equals(line)) {
+                session = null;
+                throw new LoginRequired();
+            }
+            if ("NACK|LOGIN_FAILED".equals(line)) throw new IOException("Tên đăng nhập hoặc mật khẩu chưa đúng.");
             if (line.startsWith("NACK|")) throw new IOException(line.substring(5));
             return line;
         }
 
         // Bài 4 và M1. Tính CRC trên .vault trước khi XOR, giữ vị trí khóa giữa các khối.
-        void receive(Path temp, long size, String expectedCrc, byte[] secret, IntConsumer progress)
+        String receive(Path temp, long size, String expectedCrc, byte[] secret, IntConsumer progress)
                 throws IOException {
             CRC32 crc = new CRC32();
             byte[] block = new byte[100];
             long total = 0;
             int previous = -1;
-            try (var file = new BufferedOutputStream(Files.newOutputStream(temp))) {
+            String extension = ".mp4";
+            // Socket còn dùng để gửi ACK nên không đóng luồng gốc khi kết thúc giải nén.
+            var source = new java.io.FilterInputStream(in) { @Override public void close() {} };
+            try (var gzip = new GZIPInputStream(source, 65536);
+                 var file = new BufferedOutputStream(Files.newOutputStream(temp))) {
                 while (total < size) {
                     int length = (int) Math.min(block.length, size - total);
-                    if (in.readNBytes(block, 0, length) != length) throw new IOException("Phim nhận chưa đủ byte.");
+                    if (gzip.readNBytes(block, 0, length) != length) throw new IOException("Phim nhận chưa đủ byte.");
                     crc.update(block, 0, length);
                     for (int i = 0; i < length; i++) {
                         block[i] ^= secret[(int) ((total + i) % secret.length)];
                     }
-                    if (total == 0 && (length < 12 || block[4] != 'f' || block[5] != 't'
-                            || block[6] != 'y' || block[7] != 'p')) {
-                        throw new IOException("Không đọc được MP4. Kiểm tra khóa đóng gói M1 và log M4.");
+                    if (total == 0) {
+                        if (block[0] == 0x1A && block[1] == 0x45 && block[2] == (byte) 0xDF && block[3] == (byte) 0xA3) {
+                            extension = ".mkv";
+                        } else if (block[4] != 'f' || block[5] != 't' || block[6] != 'y' || block[7] != 'p') {
+                            throw new IOException("Không nhận diện được video. Hãy kiểm tra khóa đóng gói và nhật ký TCP.");
+                        }
                     }
                     file.write(block, 0, length);
                     total += length;
@@ -229,9 +291,10 @@ public final class MovieClient {
                     if (percent != previous) progress.accept(percent);
                     previous = percent;
                 }
-            }
-            if (in.read() != -1 || !String.format("%08x", crc.getValue()).equals(expectedCrc)) {
-                throw new IOException("Dữ liệu phim bị lỗi. Hãy tải lại.");
+                if (gzip.read() != -1 || !String.format("%08x", crc.getValue()).equals(expectedCrc)) {
+                    throw new IOException("Dữ liệu phim bị lỗi. Hãy tải lại.");
+                }
+                return extension;
             }
         }
 
