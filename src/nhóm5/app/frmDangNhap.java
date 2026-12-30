@@ -14,12 +14,18 @@ import static nhóm5.app.View.*;
 /** Form đầu tiên khi chạy F6 trong NetBeans. Giao diện nằm trong frmDangNhap.form. */
 public class frmDangNhap extends JFrame {
     private static final long serialVersionUID = 1L;
+    private final boolean openChatAfterLogin;
 
     public frmDangNhap() {
-        this("http://localhost:3060/", "", "");
+        this("http://localhost:3060/", "", "", false);
     }
 
     frmDangNhap(String address, String user, String message) {
+        this(address, user, message, false);
+    }
+
+    frmDangNhap(String address, String user, String message, boolean openChatAfterLogin) {
+        this.openChatAfterLogin = openChatAfterLogin;
         initComponents();
         getContentPane().setBackground(PANEL);
         for (Component component : getContentPane().getComponents()) {
@@ -111,6 +117,7 @@ public class frmDangNhap extends JFrame {
                     dispose();
                     window.setVisible(true);
                     window.connect();
+                    if (openChatAfterLogin) window.openChat();
                 });
             } catch (IOException | RuntimeException ex) {
                 String text = ex instanceof SocketException || ex instanceof UnknownHostException ||

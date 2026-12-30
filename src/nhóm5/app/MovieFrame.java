@@ -25,9 +25,7 @@ class MovieFrame extends JFrame {
     private final JButton connect = button("Tải lại", false);
     private final JButton logout = button("Đăng xuất", false);
     private final JButton chatButton = button("Chat với Server", false);
-    private final ChatPanel chat;
-    private final CardLayout pages = new CardLayout();
-    private final JPanel body = panel(pages);
+    private final frmChat chatFrame;
     private final MovieClient client;
     private final String username;
     private final String endpoint;
@@ -55,23 +53,20 @@ class MovieFrame extends JFrame {
     private boolean closing;
 
     MovieFrame(MovieClient client, String username, String endpoint) {
-        super("CineVault  |  Kho phim và chat • Nhóm 5");
+        super("CineVault  |  Kho phim • Nhóm 5");
         this.client = client;
         this.username = username;
         this.endpoint = endpoint;
-        this.chat = new ChatPanel(client, this::sessionExpired, count -> {
-            chatButton.setText(count == 0 ? "Chat với Server" : "Chat với Server (" + count + ")");
-            chatButton.setForeground(count == 0 ? CYAN : GOLD);
-        });
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        addWindowListener(new java.awt.event.WindowAdapter() {
-            @Override public void windowOpened(java.awt.event.WindowEvent event) { chat.start(); }
-            @Override public void windowClosing(java.awt.event.WindowEvent event) { signOut(true); }
-            @Override public void windowClosed(java.awt.event.WindowEvent event) { chat.stop(); }
-        });
         setMinimumSize(new Dimension(900, 620));
         setSize(1040, 680);
         setLocationRelativeTo(null);
+        this.chatFrame = new frmChat(this, client, username, endpoint, this::sessionExpired, this::updateChatBadge);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowOpened(java.awt.event.WindowEvent event) { chatFrame.start(); }
+            @Override public void windowClosing(java.awt.event.WindowEvent event) { signOut(true); }
+            @Override public void windowClosed(java.awt.event.WindowEvent event) { chatFrame.shutdown(); }
+        });
         UIManager.put("Button.disabledText", MUTED);
         JPanel root = new JPanel(new BorderLayout(0, 20));
         root.setBackground(BG);
@@ -80,9 +75,7 @@ class MovieFrame extends JFrame {
         JPanel main = panel(new GridLayout(1, 2, 18, 0));
         main.add(moviePanel());
         main.add(mailPanel());
-        body.add(main, "movies");
-        body.add(chat, "chat");
-        root.add(body);
+        root.add(main);
         JPanel footer = panel(new BorderLayout(16, 0));
         footer.add(status);
         progress.setPreferredSize(new Dimension(180, 16));
@@ -93,15 +86,7 @@ class MovieFrame extends JFrame {
 
         chatButton.setName("chat-toggle");
         chatButton.setForeground(CYAN);
-        chatButton.addActionListener(e -> {
-            boolean open = !chat.isVisible();
-            pages.show(body, open ? "chat" : "movies");
-            connect.setVisible(!open);
-            footer.setVisible(!open);
-            chatButton.setText(open ? "Về kho phim" : "Chat với Server");
-            chatButton.setForeground(CYAN);
-            chat.setOpen(open);
-        });
+        chatButton.addActionListener(e -> openChat());
         connect.addActionListener(e -> connect());
         logout.addActionListener(e -> signOut(false));
         request.addActionListener(e -> requestMovie());
@@ -201,10 +186,21 @@ class MovieFrame extends JFrame {
         return line;
     }
 
+    void openChat() {
+        if (closing) return;
+        updateChatBadge(0);
+        chatFrame.openWindow();
+    }
+
+    private void updateChatBadge(int count) {
+        chatButton.setText(count == 0 ? "Chat với Server" : "Chat với Server (" + count + ")");
+        chatButton.setForeground(count == 0 ? CYAN : GOLD);
+    }
+
     private void signOut(boolean exit) {
         if (closing) return;
         closing = true;
-        chat.stop();
+        chatFrame.shutdown();
         setVisible(false);
         mail.clear();
         movies.clear();
@@ -349,7 +345,7 @@ class MovieFrame extends JFrame {
     private void sessionExpired() {
         if (closing) return;
         closing = true;
-        chat.stop();
+        chatFrame.shutdown();
         mail.clear();
         movies.clear();
         dispose();
