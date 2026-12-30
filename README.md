@@ -1,79 +1,82 @@
-# appnhom5 · CineVault
+# appnhom5 · CineVault Desktop Client
 
-Client Java Swing của nhóm 5. Chọn phim trên server, nhận key trong hộp thư, nhập key rồi mở MP4 bằng trình phát mặc định trên máy.
+Ứng dụng khách **Java Swing (JDK 17 · NetBeans Ant)** của Nhóm 5 dùng để đăng nhập vào hệ thống CineVault Transfer, xem danh sách phim `.vault`, yêu cầu mã xem phim 6 chữ số trong Hộp thư, nhận luồng phim qua **HTTP** hoặc **TCP trực tiếp**, xác thực bản quyền qua **RMI**, kiểm tra toàn vẹn **CRC32** và phát trực tiếp tệp MP4/MKV bằng trình phát mặc định trên máy.
 
-![Kho phim và hộp thư trên ứng dụng](docs/hop-thu.png)
+| Form đăng nhập (`frmDangNhap`) | Kho phim & Hộp thư (HTTP `:3060`) | Kết nối TCP trực tiếp (`:9999`) |
+| :---: | :---: | :---: |
+| ![Đăng nhập](docs/dang-nhap.png) | ![Hộp thư HTTP](docs/hop-thu.png) | ![Hộp thư TCP](docs/tcp.png) |
 
-Key trong ảnh chỉ minh họa cho một lần chạy. Hãy lấy key trong thư của bạn.
+*(Mã 6 chữ số trong ảnh chỉ mang tính minh họa cho một phiên kiểm thử và đã hết hiệu lực.)*
 
-## Chạy với web 24/24
+---
 
-App đã điền sẵn `https://www.manage365.click/`. Khi dùng web 24/24, máy người xem chỉ cần chạy app.
+## 1. Cách build và chạy ứng dụng
 
-1. Dùng JDK 17 trở lên. Mở project `appnhom5` trong NetBeans, chọn **Run Project** hoặc nhấn **F6**. Nếu đã chạy **Clean and Build**, bạn cũng có thể chạy `java -jar dist/nh_m5_app.jar` từ thư mục `appnhom5`.
-2. App tự kết nối bằng HTTPS. Giữ nguyên địa chỉ và bấm **Kết nối** nếu cần thử lại.
-3. Chọn `sample_cinevault` trong **Kho phim** rồi bấm **Gửi yêu cầu xem phim**.
-4. Chọn thư tương ứng trong **Hộp thư**. Gõ 6 chữ số ở dòng **Key trong thư** vào ô **Nhập key**, hoặc bấm **Sao chép** rồi nhấn Ctrl+V.
-5. Bấm **Xem phim** hoặc nhấn Enter. Khi tải đủ và kiểm tra đúng dữ liệu, app mở trình phát MP4. Có thể thử nhập sai key trước để kiểm tra phản hồi của server.
+Yêu cầu: **JDK 17 trở lên** và bộ dịch vụ `webnhoms5` đang chạy trên Docker (`http://localhost:3060/` và `127.0.0.1:9999`).
 
-Hộp thư được giữ trong lần mở app hiện tại. Tải lại danh sách từ cùng máy chủ vẫn giữ thư. Khi đóng app hoặc đổi máy chủ, cần xin thư mới. Server lưu tối đa 1.000 key gần nhất trong bộ nhớ. Khi server khởi động lại, hãy gửi lại yêu cầu.
+### Chạy trong Apache NetBeans
+1. Mở project `appnhom5` trong NetBeans, chọn nền tảng **JDK 17+**.
+2. Nhấn **F6** (*Run Project*). Lớp khởi chạy mặc định là `nhóm5.app.Nhóm5App`, mở giao diện `frmDangNhap` (có kèm tệp thiết kế NetBeans `frmDangNhap.form`).
 
-## Cập nhật một lần trên máy chủ
-
-Kiểm tra [đường dẫn dành cho app](https://www.manage365.click/movie-tcp). Bản đã cập nhật trả dòng đầu `ACK|LIST`. Mã 404 cho biết đường dẫn chưa hoạt động. Việc mở được trang chủ chưa xác nhận phần cấp key đã chạy.
-
-Nếu máy chủ dùng Docker Compose của nhóm, cập nhật repo **webnhoms5 trên máy chủ** đến commit có `MovieTcpBridgeServlet.java`. Bốn tệp Java cần thiết đã nằm trong mã nguồn web. Khi cập nhật bằng Git, bạn không cần thêm tệp ZIP. Từ thư mục chứa `compose.yaml`, chạy các lệnh sau khi các dịch vụ phụ thuộc đã hoạt động.
-
+### Build và chạy bằng dòng lệnh (PowerShell)
 ```powershell
-docker compose build web
-docker compose up -d --no-deps web
-docker compose ps web
+Set-Location -LiteralPath 'C:\DulieuoD\DALTM\appnhom5'
+& 'C:\netbeans\extide\ant\bin\ant.bat' clean jar
+java -jar 'dist\nh_m5_app.jar'
 ```
 
-Lệnh thứ hai có thể làm gián đoạn web trong lúc container khởi động lại. Khi web sẵn sàng, kiểm tra lại `/movie-tcp`. Nếu dùng Payara riêng, triển khai WAR mới theo context root hiện tại. Đường dẫn HTTPS chuyển tiếp lệnh trong web tới TCP M4, không cần mở thêm cổng ra Internet.
+---
 
-## Thực hành TCP cục bộ
+## 2. Hướng dẫn sử dụng
 
-Nếu web đã chạy trên máy qua Docker, mở app trực tiếp. Nếu cần khởi động riêng máy chủ TCP, mở project `webnhoms5` trong NetBeans, chọn `com.cinevault.net.TcpKeyLogServer` và nhấn **Shift+F6** để chạy lớp này.
+1. **Đăng nhập (`frmDangNhap`):**
+   - Nhập tên đăng nhập (`root` hoặc tài khoản Client được quản trị viên tạo từ Excel ở mục **Nhân sự & tài khoản** trên web `http://localhost:3060/#cau2`) và mật khẩu tương ứng.
+   - Ô **Máy chủ** mặc định là `http://localhost:3060/` (chế độ HTTP qua `/movie-tcp`). Có thể đổi sang `127.0.0.1:9999` để kết nối **Socket TCP trực tiếp** tới `TcpKeyLogServer`.
+   - Bấm **Đăng nhập** (hoặc nhấn Enter). Sai mật khẩu sẽ báo lỗi ngay trên form mà không đóng cửa sổ.
+2. **Xem phim (`MovieFrame`):**
+   - Chọn phim trong **Kho phim** (ví dụ `sample_cinevault`) và bấm **Gửi yêu cầu xem phim**.
+   - Chọn thư mới nhận trong **Hộp thư**, bấm **Sao chép** mã 6 chữ số rồi dán vào ô **Nhập mã** và bấm **Xem phim**.
+   - Server kiểm tra mã theo đúng phim và thư, gọi RMI `CopyrightService.sayHello()`, truyền gói phim kèm thông tin giải mã; `MovieClient` đọc khối 100 byte, tính và đối chiếu **CRC32**, gửi phản hồi `ACK` (hoặc `NACK` nếu hỏng gói) rồi mở tệp tạm trong `phim_tam/` bằng trình phát mặc định.
+3. **Đăng xuất & Làm mới:**
+   - Bấm **Tải lại** để đồng bộ kho phim mới nhất.
+   - Bấm **Đăng xuất** để gửi lệnh `MOVIE|LOGOUT|<token>` hủy phiên trên máy chủ và quay lại form `frmDangNhap`.
 
-Trong app, thay đường dẫn HTTPS bằng `127.0.0.1`, nhập cổng `9999` và bấm **Kết nối**. Chế độ này dùng kho phim `webnhoms5/shared_data`.
+---
 
-## Dữ liệu trên web
+## 3. Cấu trúc mã nguồn
 
-- Thêm phim bằng cách đóng gói MP4 ở M1, bật gửi log TCP sang M4 rồi bấm **Tải lại** trong app. Với khóa đóng gói riêng, giữ bản ghi M4 đã xác minh cho đúng tên tệp, số byte và CRC32. Các phim mẫu dùng khóa mặc định của M1.
-- Xem nhật ký ở M4 hoặc `webnhoms5/shared_data/server_log.txt`. `MOVIE_REQUEST` ghi nhận yêu cầu. `MOVIE_ACK` xác nhận phía nhận TCP đã kiểm tra số byte và CRC32. Với HTTPS, phía nhận TCP là servlet của web. App kiểm tra thêm một lần trước khi mở phim. Máy chủ RMI ở M6 ghi “Server đã được gọi từ xa”.
-- App chỉ hiển thị tệp `.vault` hợp lệ. Ba lớp mạng ở `com.cinevault.net` gồm `TcpKeyLogServer`, `MovieRequestService` và `MovieTcpBridge`. Lớp `MovieTcpBridgeServlet` nằm trong `com.mycompany.webnhoms5.web`.
-- App lưu MP4 tạm vào `phim_tam/` và yêu cầu xóa khi thoát. Nếu trình phát đang giữ tệp, Windows có thể để tệp lại. Máy cần trình phát hỗ trợ định dạng của phim, đặc biệt với HEVC.
+```text
+appnhom5/
+├── src/
+│   ├── com/cinevault/net/
+│   │   └── MovieClient.java       # Giao tiếp HTTP (/movie-tcp) & TCP (:9999), đăng nhập, CRC32, giải mã 100B
+│   └── nhóm5/app/
+│       ├── Nhóm5App.java          # Điểm khởi chạy ứng dụng Swing
+│       ├── frmDangNhap.java/.form # Form đăng nhập (thiết kế NetBeans)
+│       ├── MovieFrame.java        # Cửa sổ Kho phim, Hộp thư, nhập mã & đăng xuất
+│       └── View.java              # Giao diện tối và biểu tượng vẽ bằng Java2D
+├── integration/
+│   └── MovieFlowTest.java         # Kiểm thử tích hợp toàn luồng (HTTP/TCP, sai mật khẩu, sai key, sai CRC32)
+├── docs/                          # Ảnh chụp màn hình thực tế (dang-nhap.png, hop-thu.png, tcp.png)
+├── build.xml                      # Tập lệnh build Apache Ant (NetBeans)
+└── dist/nh_m5_app.jar             # Tệp JAR thực thi sau khi build
+```
 
-## Đối chiếu với bài học
+---
 
-| Bài | Cách áp dụng |
-| --- | --- |
-| Bài 02 và 06 | App hoặc servlet mở Socket tới ServerSocket M4. Mỗi kết nối xử lý một lệnh UTF-8 rồi đóng. |
-| Bài 05 | `MovieClient.java` dùng URLConnection gửi lệnh trong nội dung POST tới `/movie-tcp`. |
-| Bài 04 và M1 | Đọc từng khối 100 byte, giữ đúng phần dư của khối cuối, tính CRC32 trên dữ liệu .vault rồi XOR và ghi MP4 bằng luồng đệm. |
-| Bài 08 | Các thao tác mạng chạy trên Thread riêng. Server dùng synchronized khi cấp và tra key chung cho các luồng. |
-| Bài 10 và M6 | Sau khi kiểm tra key, web gọi `CopyrightService.sayHello()` qua RMI trước khi truyền phim. |
-| Chủ đề 5, mục 3 | Đối chiếu số byte, CRC32 và gửi ACK hoặc NACK. Dữ liệu lỗi bị loại bỏ. |
+## 4. Chạy kiểm thử tích hợp (`MovieFlowTest`)
 
-**Giao tiếp qua TCP 9999**
-
-1. `MOVIE|LIST` trả các dòng tên và dung lượng phim, kết thúc bằng `END`.
-2. `MOVIE|REQUEST|tên.vault` trả thông tin thư gồm tên phim, mã yêu cầu và key xem phim. Server gửi trực tiếp về đúng Socket đã yêu cầu.
-3. `MOVIE|WATCH|tên.vault|mã yêu cầu|key nhập` được server kiểm tra theo từng thư và từng phim. Nếu hợp lệ, server gửi thông tin giải mã của M1 và dữ liệu nhị phân của gói .vault trên cùng kết nối. Phía nhận TCP kiểm tra CRC32 rồi trả ACK. App chỉ mở MP4 sau khi nhận đủ và xác nhận CRC32 khớp.
-
-Key 6 số dùng để xác nhận yêu cầu xem. Khóa XOR dùng để đóng gói tệp có thể giống nhau giữa các phim. Đây là mô hình học tập dùng TCP và XOR, chỉ nên chạy trong môi trường thực hành của nhóm.
-
-## Kiểm thử
-
-Đặt `appnhom5` và `webnhoms5` cạnh nhau. Trong thư mục `appnhom5`, chạy các lệnh sau bằng PowerShell.
+Đặt `appnhom5` và `webnhoms5` cạnh nhau (sau khi đã chạy `mvn clean verify` ở `webnhoms5` và `ant clean jar` ở `appnhom5`):
 
 ```powershell
+Set-Location -LiteralPath 'C:\DulieuoD\DALTM\appnhom5'
 $env:RMI_HOST = '127.0.0.1'
 $env:RMI_PORT = '29657'
 $env:RMI_AUTO_START = 'true'
-javac -encoding UTF-8 --release 17 -d build/integration -sourcepath "src;../webnhoms5/src/main/java" integration/MovieFlowTest.java
-java -cp build/integration MovieFlowTest
+New-Item -ItemType Directory -Force -Path 'build\integration' | Out-Null
+$cp = "..\webnhoms5\target\cinevault-transfer-1.0.jar;..\webnhoms5\target\lib\*;dist\nh_m5_app.jar"
+javac -encoding UTF-8 --release 17 -d build\integration -cp $cp integration\MovieFlowTest.java
+java "-Dfile.encoding=UTF-8" -cp "build\integration;$cp" com.cinevault.cau4.MovieFlowTest
 ```
 
-Bài kiểm thử dùng socket thật với thư mục tạm trong `build`. Các trường hợp gồm tên phim tiếng Việt, key đúng/sai, key của thư khác, phim có khóa riêng, tệp thay đổi hoặc bị xóa, mất kết nối, sai CRC32 và so sánh MP4 nhận về với tệp gốc.
+Bài kiểm thử khởi chạy `TcpKeyLogServer` và cầu HTTP trên cổng trống cục bộ (không ảnh hưởng dữ liệu chính) để kiểm tra đăng nhập/đăng xuất, từ chối phiên hết hạn, sai mật khẩu, sai key, key chéo thư, đổi/xóa tệp, ngắt kết nối, sai CRC32 (`NACK`), đối chiếu từng byte MP4 nhận về và đảm bảo không ghi mật khẩu vào `server_log.txt`.
