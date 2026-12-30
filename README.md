@@ -1,6 +1,6 @@
 # appnhom5 · CineVault Desktop Client
 
-Ứng dụng khách **Java Swing (JDK 17 · NetBeans Ant)** của Nhóm 5 dùng để đăng nhập vào hệ thống CineVault Transfer, xem danh sách phim `.vault`, yêu cầu mã xem phim 6 chữ số trong Hộp thư, nhận luồng phim qua **HTTP** hoặc **TCP trực tiếp**, xác thực bản quyền qua **RMI**, kiểm tra toàn vẹn **CRC32** và phát trực tiếp tệp MP4/MKV bằng trình phát mặc định trên máy.
+Ứng dụng khách **Java Swing (JDK 17 · NetBeans Ant)** của Nhóm 5 dùng để đăng nhập vào hệ thống CineVault Transfer, chat hai chiều với Server, xem danh sách phim `.vault`, yêu cầu mã xem phim 6 chữ số trong Hộp thư, nhận luồng phim qua **HTTP** hoặc **TCP trực tiếp**, xác thực bản quyền qua **RMI**, kiểm tra toàn vẹn **CRC32** và phát trực tiếp tệp MP4/MKV bằng trình phát mặc định trên máy.
 
 | Form đăng nhập (`frmDangNhap`) | Kho phim & Hộp thư (HTTP `:3060`) | Kết nối TCP trực tiếp (`:9999`) |
 | :---: | :---: | :---: |
@@ -37,7 +37,19 @@ java -jar 'dist\nh_m5_app.jar'
    - Chọn phim trong **Kho phim** (ví dụ `sample_cinevault`) và bấm **Gửi yêu cầu xem phim**.
    - Chọn thư mới nhận trong **Hộp thư**, bấm **Sao chép** mã 6 chữ số rồi dán vào ô **Nhập mã** và bấm **Xem phim**.
    - Server kiểm tra mã theo đúng phim và thư, gọi RMI `CopyrightService.sayHello()`, truyền gói phim kèm thông tin giải mã; `MovieClient` đọc khối 100 byte, tính và đối chiếu **CRC32**, gửi phản hồi `ACK` (hoặc `NACK` nếu hỏng gói) rồi mở tệp tạm trong `phim_tam/` bằng trình phát mặc định.
-3. **Đăng xuất & Làm mới:**
+3. **Chat với Server**
+   - Bấm **Chat với Server** cạnh nút **Tải lại**. Nhập một dòng tối đa 500 ký tự rồi nhấn **Enter** hoặc bấm **Gửi**. Bấm **Về kho phim** để xem phim tiếp. Nếu Server nhắn khi bạn đang ở kho phim, nút chat sẽ báo số tin mới.
+   - Trên [web Server](http://localhost:3060/#chat), mở **Chat với Client** bằng mật khẩu root của CineVault. Chọn đúng tên và mã tài khoản để trả lời. Server có thể nhắn trước ngay khi Client đăng nhập.
+   - Cuộc trò chuyện gắn với tài khoản đã xác thực. Máy chủ TCP giữ tối đa 100 tin gần nhất mỗi cuộc trò chuyện trong RAM. Lịch sử mất khi khởi động lại máy chủ TCP.
+   - Để kết nối trực tiếp tới Server trên máy này, có thể mở app bằng lệnh dưới đây. Ô **Máy chủ** sẽ điền sẵn địa chỉ.
+
+   ~~~powershell
+   java -jar dist/nh_m5_app.jar 127.0.0.1:9999
+   ~~~
+
+   ![Màn hình Client nhận và gửi tin cho Server](docs/chat-client.png)
+
+4. **Đăng xuất & Làm mới**
    - Bấm **Tải lại** để đồng bộ kho phim mới nhất.
    - Bấm **Đăng xuất** để gửi lệnh `MOVIE|LOGOUT|<token>` hủy phiên trên máy chủ và quay lại form `frmDangNhap`.
 
@@ -49,15 +61,16 @@ java -jar 'dist\nh_m5_app.jar'
 appnhom5/
 ├── src/
 │   ├── com/cinevault/net/
-│   │   └── MovieClient.java       # Giao tiếp HTTP (/movie-tcp) & TCP (:9999), đăng nhập, CRC32, giải mã 100B
+│   │   └── MovieClient.java       # Giao tiếp HTTP (/movie-tcp) & TCP (:9999), đăng nhập, chat, CRC32, giải mã 100B
 │   └── nhóm5/app/
 │       ├── Nhóm5App.java          # Điểm khởi chạy ứng dụng Swing
 │       ├── frmDangNhap.java/.form # Form đăng nhập (thiết kế NetBeans)
-│       ├── MovieFrame.java        # Cửa sổ Kho phim, Hộp thư, nhập mã & đăng xuất
+│       ├── MovieFrame.java        # Cửa sổ Kho phim, Hộp thư, chat và đăng xuất
+│       ├── ChatPanel.java         # Nhắn tin với Server, tự nhận tin và báo tin mới
 │       └── View.java              # Giao diện tối và biểu tượng vẽ bằng Java2D
 ├── integration/
 │   └── MovieFlowTest.java         # Kiểm thử tích hợp toàn luồng (HTTP/TCP, sai mật khẩu, sai key, sai CRC32)
-├── docs/                          # Ảnh chụp màn hình thực tế (dang-nhap.png, hop-thu.png, tcp.png)
+├── docs/                          # Ảnh chụp giao diện, gồm cả chat-client.png
 ├── build.xml                      # Tập lệnh build Apache Ant (NetBeans)
 └── dist/nh_m5_app.jar             # Tệp JAR thực thi sau khi build
 ```
